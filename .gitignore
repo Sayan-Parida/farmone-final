@@ -26,6 +26,9 @@ Thumbs.db
 
 # Misc
 *.log
+
+# Local product recordings and editing assets
+/demo/
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies

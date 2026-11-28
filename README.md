@@ -1,30 +1,43 @@
-# Farm One website
+# FarmOne
 
-*Automatically synced with your [v0.app](https://v0.app) deployments*
+FarmOne lets you select a location in India, review its weather and soil data,
+rank crop suitability with a Random Forest model, and compare yield estimates
+from a Gradient Boosting model. FarmBot answers farming questions through
+OpenRouter. The trained models are included in the repository.
 
-[![Deployed on Vercel](https://img.shields.io/badge/Deployed%20on-Vercel-black?style=for-the-badge&logo=vercel)](https://vercel.com/sayanparida-7453s-projects/v0-farm-one-website)
-[![Built with v0](https://img.shields.io/badge/Built%20with-v0.app-black?style=for-the-badge)](https://v0.app/chat/eazx3pJMWty)
+## Run locally
 
-## Overview
+Use Node.js 24 and Python 3.13 for the same versions used during local verification.
+Run the following from the repository root in PowerShell:
 
-This repository will stay in sync with your deployed chats on [v0.app](https://v0.app).
-Any changes you make to your deployed app will be automatically pushed to this repository from [v0.app](https://v0.app).
+```powershell
+npm ci
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+```
 
-## Deployment
+Create `.env.local` at the repository root:
 
-Your project is live at:
+```dotenv
+NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000
+```
 
-**[https://vercel.com/sayanparida-7453s-projects/v0-farm-one-website](https://vercel.com/sayanparida-7453s-projects/v0-farm-one-website)**
+Create `backend/.env` with your provider credentials:
 
-## Build your app
+```dotenv
+OPENWEATHER_API_KEY=your_openweather_key
+OPENROUTER_API_KEY=your_openrouter_key
+```
 
-Continue building your app on:
+Start the backend in one terminal and the frontend in another:
 
-**[https://v0.app/chat/eazx3pJMWty](https://v0.app/chat/eazx3pJMWty)**
+```powershell
+# Terminal 1
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
 
-## How It Works
+# Terminal 2, from the repository root
+npm run dev
+```
 
-1. Create and modify your project using [v0.app](https://v0.app)
-2. Deploy your chats from the v0 interface
-3. Changes are automatically pushed to this repository
-4. Vercel deploys the latest version from this repository
+Open [FarmOne](http://localhost:3000) or the [API docs](http://127.0.0.1:8000/docs).

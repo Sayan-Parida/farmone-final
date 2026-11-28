@@ -32,7 +32,7 @@ Weather:
 - Min Temperature: {weather.get('temp_min', 'N/A')} °C
 - Max Temperature: {weather.get('temp_max', 'N/A')} °C
 - Humidity: {weather.get('humidity', 'N/A')} %
-- Rainfall (last 7 days): {weather.get('rain_7d', 'N/A')} mm
+- Observed rain (last 1 hour): {weather.get('rainfall', 'N/A')} mm
 
 Soil:
 - pH: {soil.get('ph', 'N/A')}

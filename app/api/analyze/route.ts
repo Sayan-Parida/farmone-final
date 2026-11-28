@@ -29,15 +29,17 @@ export async function GET(request: Request) {
       },
     })
 
+    const responseText = await response.text()
     if (!response.ok) {
-      const errorText = await response.text()
-      console.error(`[v0] Backend error ${response.status}:`, errorText)
-      throw new Error(`Backend error: ${response.status} - ${errorText}`)
+      console.error(`[v0] Backend error ${response.status}:`, responseText)
+      return new Response(responseText, {
+        status: response.status,
+        headers: { "Content-Type": response.headers.get("content-type") || "application/json" },
+      })
     }
 
-    const data = await response.json()
-    return new Response(JSON.stringify(data), {
-      status: 200,
+    return new Response(responseText, {
+      status: response.status,
       headers: { "Content-Type": "application/json" },
     })
   } catch (error) {

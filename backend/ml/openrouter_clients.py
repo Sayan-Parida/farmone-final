@@ -1,4 +1,5 @@
 import os
+import httpx
 from openai import OpenAI
 from dotenv import load_dotenv
 
@@ -49,13 +50,23 @@ def chat_completion_with_fallback(client: OpenAI, messages: list, temperature: f
     last_error = None
     for model in FREE_MODEL_CHAIN:
         try:
-            response = client.chat.completions.create(
-                model=model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
+            # The OpenAI SDK's optional jiter extension is blocked by the
+            # Windows application-control policy on the presentation machine.
+            # OpenRouter is OpenAI-compatible, so use the already-installed
+            # HTTP client for this one request path.
+            response = httpx.post(
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {client.api_key}"},
+                json={
+                    "model": model,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                },
+                timeout=30.0,
             )
-            content = response.choices[0].message.content
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
             if content and content.strip():
                 return content.strip()
             last_error = RuntimeError(f"{model} returned empty content")

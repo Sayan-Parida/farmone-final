@@ -1,7 +1,6 @@
 import joblib
 import os
 import pandas as pd
-import numpy as np
 
 # ── Paths ──────────────────────────────────────────────────────────────────
 BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
@@ -11,6 +10,32 @@ MEANS_PATH = os.path.join(BASE_DIR, "models", "yield_means.pkl")
 # Global cache
 _model = None
 _means = None
+
+# Public API names accepted for the ten Item classes in the deployed model.
+# Do not use every alias retained in the historical training script: several
+# of those aliases silently substitute a different crop (for example,
+# ``mungbean`` → ``Soybeans``), which is misleading at presentation time.
+SUPPORTED_CROP_NAMES = {
+    "rice": "Rice, paddy",
+    "paddy": "Rice, paddy",
+    "rice, paddy": "Rice, paddy",
+    "maize": "Maize",
+    "corn": "Maize",
+    "wheat": "Wheat",
+    "potato": "Potatoes",
+    "potatoes": "Potatoes",
+    "soybean": "Soybeans",
+    "soybeans": "Soybeans",
+    "sorghum": "Sorghum",
+    "cassava": "Cassava",
+    "yam": "Yams",
+    "yams": "Yams",
+    "sweet potato": "Sweet potatoes",
+    "sweet potatoes": "Sweet potatoes",
+    "plantain": "Plantains and others",
+    "plantains": "Plantains and others",
+    "plantains and others": "Plantains and others",
+}
 
 
 def load_resources():
@@ -39,16 +64,14 @@ def load_resources():
             print(f"Yield Means not found at {MEANS_PATH}")
 
 
-def _resolve_item_enc(crop_name: str, means: dict) -> int:
-    """Map a crop recommendation name to a dataset Item label and encode it."""
+def _resolve_item_enc(crop_name: str, means: dict) -> int | None:
+    """Map a supported crop name to its dataset Item encoding."""
     if not crop_name:
-        return means.get("Item_enc", 0)
+        return None
 
-    name_map   = means.get("_item_name_map", {})
     item_classes = means.get("_item_classes", [])
 
-    # Try direct lookup in normalisation map
-    normalised = name_map.get(crop_name.lower().strip())
+    normalised = SUPPORTED_CROP_NAMES.get(crop_name.lower().strip())
 
     if normalised and normalised in item_classes:
         return item_classes.index(normalised)
@@ -58,8 +81,7 @@ def _resolve_item_enc(crop_name: str, means: dict) -> int:
         if cls.lower() == crop_name.lower().strip():
             return i
 
-    # Fallback to saved default (Wheat)
-    return means.get("Item_enc", 0)
+    return None
 
 
 def _resolve_area_enc(country: str, means: dict) -> int:
@@ -82,7 +104,7 @@ def predict_yield(features: dict):
     Args:
         features (dict): May contain:
             - temp_min, temp_max          (°C)   from live weather
-            - rain_7d                     (mm)   7-day rainfall
+            - rain_7d                     (mm)   displayed weather context; not a model feature
             - humidity                    (%)    unused by model but kept for API compat
             - soil_ph                            unused by model (no soil in training data)
             - organic_carbon_pct                 unused by model
@@ -114,16 +136,12 @@ def predict_yield(features: dict):
     else:
         temperature = _means["Temperature"]
 
-    # ── 2. Derive Annual Rainfall (mm/year) ────────────────────────────────
-    # Training data uses annual rainfall; rain_7d is 7-day accumulation.
-    # Scale: 7d → annual by multiplying by 52 weeks.
+    # ── 2. Annual rainfall (mm/year) ───────────────────────────────────────
+    # The model was trained on annual rainfall. A short live observation is
+    # not an annual measurement, so use the training-data annual mean rather
+    # than extrapolating a 7-day value across a year.
     rain_7d = features.get("rain_7d")
-    if rain_7d is not None:
-        rainfall = rain_7d * 52.0
-        # Clamp to dataset range [51, 3240]
-        rainfall = float(np.clip(rainfall, 51, 3240))
-    else:
-        rainfall = _means["Rainfall"]
+    rainfall = _means["_rainfall_annual_mean"]
 
     # ── 3. Pesticides (default: dataset median) ────────────────────────────
     pesticides = _means["pesticides_tonnes"]
@@ -134,6 +152,11 @@ def predict_yield(features: dict):
     # ── 5. Crop (Item) encoding ────────────────────────────────────────────
     crop_name = features.get("crop_name", "")
     item_enc  = _resolve_item_enc(crop_name, _means)
+    if item_enc is None:
+        return {
+            "error": "Unsupported crop for yield prediction",
+            "code": "UNSUPPORTED_CROP",
+        }
 
     # ── 6. Country (Area) encoding ─────────────────────────────────────────
     country  = features.get("country", "")
@@ -144,7 +167,7 @@ def predict_yield(features: dict):
     has_crop    = bool(crop_name)
 
     if has_weather and has_crop:
-        confidence = "High"
+        confidence = "Medium"
     elif has_weather or has_crop:
         confidence = "Medium"
     else:
@@ -183,8 +206,8 @@ def predict_yield(features: dict):
 
         crop_display = crop_name if crop_name else "selected crop"
         note = (
-            f"Estimated for {crop_display} using climate, crop type, and regional data. "
-            f"Annual rainfall estimated from 7-day reading."
+            f"Estimated for {crop_display} using temperature, crop type, and country-level training data. "
+            f"Annual rainfall is the training-data mean ({rainfall:.0f} mm/year), not extrapolated from displayed weather."
         )
 
         return {

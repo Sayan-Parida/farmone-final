@@ -11,13 +11,54 @@ interface MapViewProps {
   onDataFetched?: (data: any) => void
 }
 
+function pointOnSegment(lon: number, lat: number, start: number[], end: number[]) {
+  const [x1, y1] = start
+  const [x2, y2] = end
+  const crossProduct = (lon - x1) * (y2 - y1) - (lat - y1) * (x2 - x1)
+  return Math.abs(crossProduct) <= 1e-9 && lon >= Math.min(x1, x2) - 1e-9 && lon <= Math.max(x1, x2) + 1e-9 && lat >= Math.min(y1, y2) - 1e-9 && lat <= Math.max(y1, y2) + 1e-9
+}
+
+function pointInRing(lat: number, lon: number, ring: number[][]) {
+  let inside = false
+  for (let index = 0; index < ring.length; index += 1) {
+    const start = ring[(index + ring.length - 1) % ring.length]
+    const end = ring[index]
+    if (pointOnSegment(lon, lat, start, end)) return true
+    const [x1, y1] = start
+    const [x2, y2] = end
+    if ((y1 > lat) !== (y2 > lat) && lon < ((x2 - x1) * (lat - y1)) / (y2 - y1) + x1) inside = !inside
+  }
+  return inside
+}
+
+function isWithinIndia(lat: number, lon: number, geometry: any) {
+  if (!geometry) return false
+  const polygons = geometry.type === "MultiPolygon" ? geometry.coordinates : [geometry.coordinates]
+  return polygons.some((polygon: number[][][]) => {
+    const [outerRing, ...holes] = polygon as number[][][]
+    return pointInRing(lat, lon, outerRing) && !holes.some((hole) => pointInRing(lat, lon, hole))
+  })
+}
+
 function MapViewComponent({ onMapClick, onDataFetched }: MapViewProps) {
   const mapRef = useRef<any>(null)
   const markerRef = useRef<any>(null)
   const popupRef = useRef<any>(null)
+  const indiaBoundaryRef = useRef<any>(null)
   const [analysisData, setAnalysisData] = useState<any>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    fetch("/india-boundary.geojson")
+      .then((response) => response.json())
+      .then((boundary) => {
+        indiaBoundaryRef.current = boundary.features?.[0]?.geometry ?? null
+      })
+      .catch(() => {
+        indiaBoundaryRef.current = null
+      })
+  }, [])
 
   const fetchAnalysisData = async (lat: number, lon: number) => {
     setLoading(true)
@@ -76,9 +117,9 @@ function MapViewComponent({ onMapClick, onDataFetched }: MapViewProps) {
       setError("Error loading data: " + (err.message || "Unknown error"))
       const mockData = {
         location: { lat, lon },
-        weather: { tmin_c: 21.4, tmax_c: 30.2, rain_7d_mm: 18, humidity_pct: 72 },
+        weather: { tmin_c: 21.4, tmax_c: 30.2, rain_1h_mm: 0, humidity_pct: 72 },
         soil: { ph: 6.5, oc_pct: 0.9, texture: "loam" },
-        source: { weather: "Open-Meteo", soil: "SoilGrids" },
+        source: { weather: "fallback data", soil: "fallback data" },
       }
       setAnalysisData(mockData)
 
@@ -118,6 +159,18 @@ function MapViewComponent({ onMapClick, onDataFetched }: MapViewProps) {
       `
     }
 
+    if (data.isOutsideIndia) {
+      return `
+        <div style="font-family: 'Inter', sans-serif; padding: 12px; width: 240px; color: #000;">
+          <h3 style="font-family: 'DM Serif Display', serif; font-size: 14px; font-weight: 600; margin: 0 0 8px 0; color: #000;">Location</h3>
+          <p style="margin: 0 0 8px 0; font-size: 12px; line-height: 1.4;">Lat: ${data.location.lat.toFixed(4)}, Lon: ${data.location.lon.toFixed(4)}</p>
+          <div style="padding: 10px; border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; border-radius: 6px; font-size: 12px; line-height: 1.4;">
+            FarmOne currently supports agricultural analysis within India only.
+          </div>
+        </div>
+      `
+    }
+
     return `
       <div style="font-family: 'Inter', sans-serif; padding: 0; width: 240px; color: #000;">
         <div style="padding: 12px;">
@@ -126,7 +179,7 @@ function MapViewComponent({ onMapClick, onDataFetched }: MapViewProps) {
           
           <h3 style="font-family: 'DM Serif Display', serif; font-size: 14px; font-weight: 600; margin: 8px 0 6px 0; color: #000;">Weather</h3>
           <p style="margin: 0 0 4px 0; font-size: 12px;">Min: ${data.weather.tmin_c}°C  Max: ${data.weather.tmax_c}°C</p>
-          <p style="margin: 0 0 6px 0; font-size: 12px;">Rain (7d): ${data.weather.rain_7d_mm}mm  Humidity: ${data.weather.humidity_pct}%</p>
+          <p style="margin: 0 0 6px 0; font-size: 12px;">Rain (last 1h): ${data.weather.rain_1h_mm}mm  Humidity: ${data.weather.humidity_pct}%</p>
           
           <h3 style="font-family: 'DM Serif Display', serif; font-size: 14px; font-weight: 600; margin: 8px 0 6px 0; color: #000;">Soil</h3>
           <p style="margin: 0 0 4px 0; font-size: 12px;">pH: ${data.soil.ph}  OC: ${data.soil.oc_pct}%  Texture: ${data.soil.texture}</p>
@@ -200,6 +253,19 @@ function MapViewComponent({ onMapClick, onDataFetched }: MapViewProps) {
       popupRef.current = popup
 
       map.setView([lat, lng], map.getZoom())
+
+      if (!isWithinIndia(lat, lng, indiaBoundaryRef.current)) {
+        const outsideIndiaData = {
+          isOutsideIndia: true,
+          location: { lat, lon: lng },
+        }
+        setAnalysisData(outsideIndiaData)
+        setError(null)
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("farmData")
+        }
+        return
+      }
 
       // Call parent callback
       onMapClick(lat, lng)

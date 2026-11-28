@@ -6,6 +6,7 @@ from typing import Optional
 from global_land_mask import globe
 from services.weather import get_weather
 from services.soil import get_soil
+from services.india_boundary import is_within_india
 app = FastAPI(title="Farmone API", version="1.0.3")
 from ml.crop_recommendation import predict_crop
 from ml.yield_prediction import predict_yield
@@ -36,8 +37,27 @@ class SoilData(BaseModel):
     ph: Optional[float] = None
 
 class CropPredictionRequest(BaseModel):
+    lat: Optional[float] = None
+    lon: Optional[float] = None
     weather: Optional[WeatherData] = None
     soil: Optional[SoilData] = None
+
+
+INDIA_ONLY_MESSAGE = "FarmOne currently supports agricultural analysis within India only."
+
+
+def india_location_error(lat: Optional[float], lon: Optional[float]):
+    if lat is None or lon is None:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": "Latitude and longitude are required for agricultural analysis within India.",
+                "code": "MISSING_LOCATION",
+            },
+        )
+    if not is_within_india(lat, lon):
+        return JSONResponse(status_code=422, content={"error": INDIA_ONLY_MESSAGE, "code": "OUTSIDE_INDIA"})
+    return None
 
 @app.get("/")
 async def health_check():
@@ -49,6 +69,10 @@ async def health_check():
 
 @app.post("/api/ml/crop")
 async def recommend_crop(data: CropPredictionRequest):
+    location_error = india_location_error(data.lat, data.lon)
+    if location_error:
+        return location_error
+
     # Dataset means as defaults
     defaults = {
         "temperature": 25.62,
@@ -64,7 +88,9 @@ async def recommend_crop(data: CropPredictionRequest):
     features = {
         "temperature": weather.temperature if weather.temperature is not None else defaults["temperature"],
         "humidity": weather.humidity if weather.humidity is not None else defaults["humidity"],
-        "rainfall": weather.rainfall if weather.rainfall is not None else defaults["rainfall"],
+        # Crop training rainfall is a seasonal/dataset feature, not a live
+        # precipitation observation. Keep this at the training-data mean.
+        "rainfall": defaults["rainfall"],
         "ph": soil.ph if soil.ph is not None else defaults["ph"]
     }
     
@@ -91,6 +117,8 @@ class YieldSoil(BaseModel):
     organic_carbon_pct: Optional[float] = None
 
 class YieldPredictionRequest(BaseModel):
+    lat: Optional[float] = None
+    lon: Optional[float] = None
     weather: Optional[YieldWeather] = None
     soil: Optional[YieldSoil] = None
     crop_name: Optional[str] = None   # e.g. "rice", "maize" from crop recommendation
@@ -104,6 +132,10 @@ async def debug_endpoint():
 @app.post("/api/ml/yield")
 async def estimate_yield(data: YieldPredictionRequest):
     """Estimate crop yield based on weather, soil, crop type and region."""
+    location_error = india_location_error(data.lat, data.lon)
+    if location_error:
+        return location_error
+
     weather = data.weather if data.weather else YieldWeather()
     soil    = data.soil    if data.soil    else YieldSoil()
 
@@ -121,7 +153,8 @@ async def estimate_yield(data: YieldPredictionRequest):
 
     result = predict_yield(features)
     if isinstance(result, dict) and "error" in result:
-        return JSONResponse(status_code=500, content=result)
+        status_code = 422 if result.get("code") == "UNSUPPORTED_CROP" else 500
+        return JSONResponse(status_code=status_code, content=result)
     return result
 
 # Input models for Advisory endpoint
@@ -166,9 +199,10 @@ async def get_advice(data: AdvisoryRequest):
         question=data.question
     )
     
-    return {
-        "advisory": advisory_text
-    }
+    if advisory_text == "AI advisory temporarily unavailable. Please try again later.":
+        return JSONResponse(status_code=503, content={"error": advisory_text})
+
+    return {"advisory": advisory_text}
 
 # Input model for Chat endpoint
 class ChatRequest(BaseModel):
@@ -187,6 +221,9 @@ async def chat_farmbot(data: ChatRequest):
 
 @app.get("/api/analyze")
 async def analyze(lat: float, lon: float):
+    if not is_within_india(lat, lon):
+        return JSONResponse(status_code=422, content={"error": INDIA_ONLY_MESSAGE, "code": "OUTSIDE_INDIA"})
+
     # Restrict analysis to land points only.
     if not globe.is_land(lat, lon):
         return JSONResponse(
@@ -205,13 +242,14 @@ async def analyze(lat: float, lon: float):
     soil_raw = await get_soil(lat, lon)
     
     # Transform weather data to match frontend expectations
-    # Frontend expects: tmin_c, tmax_c, rain_7d_mm, humidity_pct
+    # OpenWeather's current-weather endpoint supplies a current 1-hour rain
+    # amount when available; it does not provide a measured seven-day total.
     current_temp = weather_raw.get("temperature", 25)
     
     weather_transformed = {
         "tmin_c": round(current_temp - 3, 1), # Simulated min
         "tmax_c": round(current_temp + 3, 1), # Simulated max
-        "rain_7d_mm": weather_raw.get("rain_1h", 0) * 24 * 7 if "rain_1h" in weather_raw else 0, # Rough estimate
+        "rain_1h_mm": weather_raw.get("rain_1h", 0),
         "humidity_pct": weather_raw.get("humidity", 50),
         "original_data": weather_raw
     }

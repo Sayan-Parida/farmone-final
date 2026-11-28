@@ -45,8 +45,8 @@ export default function ResultsCard({ data, loading, error, onGetInsights }: Res
                 <p>{data.weather.tmax_c}°C</p>
               </div>
               <div>
-                <p className="text-xs text-gray-600 mb-1">7d Rain</p>
-                <p>{data.weather.rain_7d_mm}mm</p>
+                <p className="text-xs text-gray-600 mb-1">Rain (last 1h)</p>
+                <p>{data.weather.rain_1h_mm}mm</p>
               </div>
               <div>
                 <p className="text-xs text-gray-600 mb-1">Humidity</p>

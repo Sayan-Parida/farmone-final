@@ -40,7 +40,10 @@ def load_model():
 
 def predict_crop(features: dict):
     """
-    Predict suitable crops with heuristic adjustments for model bias.
+    Return the Random Forest's three most probable crop classes.
+
+    The dashboard labels this output as a Random Forest recommendation, so it
+    must not be reordered or supplemented by rule-based recommendations.
     """
     try:
         load_model()
@@ -78,57 +81,9 @@ def predict_crop(features: dict):
         except Exception as e:
             logger.error(f"ML Model Error: {e}")
 
-    # 2. Heuristic Overrides (Fixing Bias)
-    
-    adjusted_results = ml_results
-    
-    try:
-        temp = float(features.get("temperature", 25))
-        rain = float(features.get("rainfall", 100))
-        humidity = float(features.get("humidity", 70))
-        ph = float(features.get("ph", 6.5))
-        
-        logger.warning(f"DEBUG_LOG: Parsed - Temp={temp} Rain={rain} Hum={humidity} pH={ph}")
-
-        # Rule 1: High Rainfall -> Rice/Jute
-        if rain > 150:
-            logger.warning("DEBUG_LOG: Triggering Rule 1 (High Rain)")
-            if not any(r['crop'] == 'rice' for r in adjusted_results):
-                adjusted_results.insert(0, {"crop": "rice", "success_percentage": 92, "confidence_level": "High"})
-            if not any(r['crop'] == 'jute' for r in adjusted_results):
-                adjusted_results.append({"crop": "jute", "success_percentage": 85, "confidence_level": "High"})
-
-        # Rule 2: Low Temp & Low Rain -> Wheat/Chickpea (Rabi crops)
-        elif temp < 20 and rain < 50:
-            logger.warning("DEBUG_LOG: Triggering Rule 2 (Winter)")
-            # Override Maize if it appears for cold weather
-            adjusted_results = [r for r in adjusted_results if r['crop'] != 'maize']
-            adjusted_results.insert(0, {"crop": "chickpea", "success_percentage": 88, "confidence_level": "High"})
-            adjusted_results.insert(1, {"crop": "kidneybeans", "success_percentage": 82, "confidence_level": "Medium"})
-
-        # Rule 3: Dry/Arid -> Mothbeans/Lentil
-        elif rain < 40 and temp > 25:
-             logger.warning("DEBUG_LOG: Triggering Rule 3 (Dry)")
-             if not any(r['crop'] == 'mothbeans' for r in adjusted_results):
-                 adjusted_results.insert(0, {"crop": "mothbeans", "success_percentage": 90, "confidence_level": "High"})
-
-        # Rule 4: Fruit Logic (Banana needs water + heat)
-        if temp > 25 and rain > 100:
-             logger.warning("DEBUG_LOG: Triggering Rule 4 (Banana)")
-             if not any(r['crop'] == 'banana' for r in adjusted_results):
-                 adjusted_results.insert(1, {"crop": "banana", "success_percentage": 85, "confidence_level": "Medium"})
-
-        # Rule 5: Cotton (Black soil conditions approx) -> High Temp, Medium Rain
-        if temp > 28 and 50 < rain < 100:
-            logger.warning("DEBUG_LOG: Triggering Rule 5 (Cotton)")
-            if not any(r['crop'] == 'cotton' for r in adjusted_results):
-                 adjusted_results.insert(0, {"crop": "cotton", "success_percentage": 89, "confidence_level": "High"})
-                 
-    except Exception as e:
-        logger.error(f"Heuristic Logic Error: {e}")
-
-    # Ensure correct format and max 3 items
-    final_output = adjusted_results[:3]
+    # Keep the model output intact; these values are class probabilities, not
+    # independent agronomic success rates.
+    final_output = ml_results[:3]
     
     # Fallback if empty
     if not final_output:
